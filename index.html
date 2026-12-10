@@ -153,7 +153,9 @@ function calc(d){
     const my=sales.filter(s=>s.emp===u.id),pp=pays.filter(p=>p.emp===u.id);
     const sv=sum(my,'price'),tip=sum(my,'tip'),due=Math.round(my.reduce((t,s)=>t+s.price*s.pct/100,0))+tip;
     const pc=sum(pp.filter(p=>p.method==='cash'),'amt'),pt=sum(pp.filter(p=>p.method==='tr'),'amt'),pd=sum(pp.filter(p=>p.method==='desc'),'amt');
-    return{u,n:my.length,sv,tip,due,pc,pt,pd,paid:pc+pt+pd,pend:due-pc-pt-pd,pays:pp,note:noteOf(d,u.id),pct:my[0]?my[0].pct:u.pct};
+    const lc=sum(pp.filter(p=>p.kind==='prestamo'&&p.method==='cash'),'amt'),lt=sum(pp.filter(p=>p.kind==='prestamo'&&p.method==='tr'),'amt'),pcn=pc-lc,ptn=pt-lt;
+    /* el préstamo mueve caja/banco, pero solo baja el pendiente cuando se descuenta (línea 🔻 al pagar) */
+    return{u,n:my.length,sv,tip,due,pc,pt,pd,pcn,ptn,loan:lc+lt,paid:pcn+ptn+pd,pend:due-pcn-ptn-pd,pays:pp,note:noteOf(d,u.id),pct:my[0]?my[0].pct:u.pct};
   }).filter(r=>r.u.active||r.n||r.paid);
   const cashPaid=sum(rows,'pc'),trPaid=sum(rows,'pt'),descAll=sum(rows,'pd');
   const expC=sum(exps.filter(e=>e.method!=='tr'),'amt'),expT=sum(exps.filter(e=>e.method==='tr'),'amt');
@@ -162,7 +164,7 @@ function calc(d){
 }
 const balance=id=>Math.round(db.sales.filter(s=>s.emp===id).reduce((t,s)=>t+s.price*s.pct/100+(+s.tip||0),0)-sum(db.pays.filter(p=>p.emp===id&&p.method!=='desc'),'amt'));
 /* préstamos/adelantos de días anteriores que aún no se han descontado de una comisión */
-const debt=(id,d)=>Math.max(0,sum(db.pays.filter(p=>p.emp===id&&p.date<d&&(p.kind==='prestamo'||p.kind==='adelanto')),'amt')-sum(db.pays.filter(p=>p.emp===id&&p.date<=d&&p.method==='desc'),'amt'));
+const debt=(id,d)=>Math.max(0,sum(db.pays.filter(p=>p.emp===id&&((p.kind==='prestamo'&&p.date<=d)||(p.kind==='adelanto'&&p.date<d))),'amt')-sum(db.pays.filter(p=>p.emp===id&&p.date<=d&&p.method==='desc'),'amt'));
 function month(m){return range(m+'-01',m+'-31')}
 function range(a,b){
   const ms=db.sales.filter(s=>s.date>=a&&s.date<=b),ex=db.expenses.filter(e=>e.date>=a&&e.date<=b);
@@ -178,15 +180,16 @@ function report(d){
     L.push(`👩🏻 ${r.u.name}`,` Servicios: ${money(r.sv)}`);
     if(r.tip)L.push(` ${r.pct}% de servicios: ${money(r.due-r.tip)}`,` 🎁 Propinas: ${money(r.tip)}`,` Total correspondiente: ${money(r.due)}`);else L.push(` ${r.pct}% correspondiente: ${money(r.due)}`);
     if(r.pd)L.push(` 🔻 Préstamo descontado: ${money(r.pd)} (ya salió de caja antes)`);
-    if(r.pt)L.push(` 💳 Pago: Transferencia ${money(r.pt)}`);
-    if(r.pc)L.push(` 💵 Pago realizado hoy: ${money(r.pc)} efectivo`);
+    if(r.ptn)L.push(` 💳 Pago: Transferencia ${money(r.ptn)}`);
+    if(r.pcn)L.push(` 💵 Pago realizado hoy: ${money(r.pcn)} efectivo`);
+    if(r.loan)L.push(` 💸 Préstamo entregado hoy: ${money(r.loan)}`);
     if(r.pend)L.push(` ➡️ Pendiente por pagar: ${money(r.pend)}`);
     if(r.note)L.push(` 📝 ${r.note}`);
   });
   L.push('👥 TOTAL EMPLEADOS',`💰 Total correspondiente a empleados: ${money(c.due)}`,` 💵 Pagado hoy: ${money(c.paid)}`,` 📌 Pendiente: ${money(c.pend)}`,'','───','');
   if(c.exps.length){L.push('💸 GASTOS DEL DÍA');c.exps.forEach(e=>L.push(`➖ ${e.concept}: ${money(e.amt)} (${e.method==='tr'?'transferencia':'efectivo'})`));L.push('','───','')}
   L.push('💵 CIERRE DE CAJA EN EFECTIVO',`💰 Efectivo inicial: ${money(c.open)}`,` ➕ Efectivo recibido por servicios: ${money(c.cash)}`,` = ${money(c.open+c.cash)}`);
-  c.rows.filter(r=>r.pc).forEach(r=>L.push(`➖ Pago a ${r.u.name}: ${money(r.pc)}`));
+  c.rows.filter(r=>r.pc).forEach(r=>L.push(`➖ Pago / préstamo a ${r.u.name}: ${money(r.pc)}`));
   if(c.expC)L.push(`➖ Gastos en efectivo: ${money(c.expC)}`);
   L.push(`🔐 EFECTIVO QUE DEBE QUEDAR EN CAJA: ${money(c.cashBox)}`,'','───','','💳 TRANSFERENCIAS');
   if(c.trPrev)L.push(`💳 Transferencias de días anteriores: ${money(c.trPrev)}`);
@@ -330,7 +333,7 @@ function vCierre(){
   <div class="card"><div class="between"><h3 style="margin:0">💸 Gastos del día</h3>${ro?'':'<button class="sm pri" data-a="newExp">+ Gasto</button>'}</div>
    ${c.exps.map(e=>`<div class="li"><div>${esc(e.concept)}<div class="mut">${e.method==='tr'?'💳 Transferencia':'💵 Efectivo'} · ${esc(e.cat||'Otros')}</div></div><div class="row" style="flex:0;flex-wrap:nowrap"><b>${money(e.amt)}</b>${ro?'':`<button class="sm" data-a="editExp" data-id="${e.id}">✎</button><button class="sm del" data-a="delExp" data-id="${e.id}">✕</button>`}</div></div>`).join('')||'<p class="mut" style="margin:6px 0 0">Sin gastos este día.</p>'}</div>
   ${c.rows.map(r=>`<div class="card"><div class="between"><h3 style="margin:0">${esc(r.u.name)} <span class="tag">${r.pct}%</span></h3><b>${money(r.due)}</b></div>
-   <div class="mut">Servicios: ${r.n} · ${money(r.sv)}${r.tip?' · 🎁 propinas '+money(r.tip):''}</div>
+   <div class="mut">Servicios: ${r.n} · ${money(r.sv)}${r.tip?' · 🎁 propinas '+money(r.tip):''}${r.loan?' · 💸 préstamo '+money(r.loan)+' (descuéntalo al pagar)':''}</div>
    ${r.pays.map(p=>`<div class="li"><span>${pmark(p.method)} ${kind[p.kind]||'Pago'}${p.note?' · '+esc(p.note):''}</span><span><b>${money(p.amt)}</b> ${ro?'':`<button class="sm" data-a="editPay" data-id="${p.id}">✎</button><button class="sm del" data-a="delPay" data-id="${p.id}">✕</button>`}</span></div>`).join('')}
    <div class="between" style="margin-top:6px"><b class="${r.pend>0?'bad':'ok'}">${r.pend>0?'Pendiente: '+money(r.pend):r.pend<0?'Pagado de más: '+money(-r.pend):'Pagado ✓'}</b><span class="mut">Saldo acumulado: ${money(balance(r.u.id))}</span></div>
    ${r.note?`<div class="mut">📝 ${esc(r.note)}</div>`:''}
@@ -401,17 +404,19 @@ const A={
  },
  delSale:id=>{if(confirm('¿Eliminar este servicio?'))del('sales',id)},
  pay:id=>{const r=calc(curDate).rows.find(x=>x.u.id===id),dbt=debt(id,curDate),pend=Math.max(r.pend,0),dsc=Math.min(dbt,pend);
-  modal('Pago a '+uname(id)+(pend?' · pendiente '+money(pend):''),[{k:'kind',label:'Tipo',type:'select',value:'pago',options:[['pago','Pago de comisión'],['adelanto','Adelanto'],['prestamo','Préstamo (sale de caja o banco)']]},
+  const d=modal('Pago a '+uname(id)+(pend?' · pendiente '+money(pend):''),[{k:'kind',label:'Tipo',type:'select',value:'pago',options:[['pago','Pago de comisión'],['adelanto','Adelanto (sale de caja o banco)'],['prestamo','Préstamo, ej. almuerzo (sale de caja o banco)']]},
    {k:'cash',label:'💵 Cuánto en efectivo',m:'numeric',value:''},{k:'tr',label:'💳 Cuánto por transferencia',m:'numeric',value:pend-dsc||''},
-   ...(dbt?[{k:'desc',label:'🔻 Descontar préstamo anterior (debe '+money(dbt)+') — solo en pago de comisión',m:'numeric',value:dsc||''}]:[]),
+   {k:'desc',label:dbt?'🔻 Descontar préstamo (debe '+money(dbt)+')':'🔻 Descontar préstamo (no tiene préstamos pendientes)',m:'numeric',value:dsc||''},
    {k:'note',label:'Nota (opcional)',value:''}],o=>{
-   const c=num(o.cash),t=num(o.tr),d=o.kind==='pago'?num(o.desc):0;
-   if(!c&&!t&&!d){toast('Escribe cuánto en efectivo, transferencia o descuento');return false}
-   if(d>dbt){toast('Solo debe '+money(dbt));return false}
+   const c=num(o.cash),t=num(o.tr),dd=o.kind==='pago'?num(o.desc):0;
+   if(!c&&!t&&!dd){toast('Escribe cuánto en efectivo, transferencia o descuento');return false}
+   if(dd>dbt){toast(dbt?'Solo debe '+money(dbt):'No tiene préstamos pendientes por descontar');return false}
    const base={date:curDate,emp:id,empName:uname(id),kind:o.kind,note:o.note};
    if(c)put('pays',{...base,id:uid(),amt:c,method:'cash'});
    if(t)put('pays',{...base,id:uid(),amt:t,method:'tr'});
-   if(d)put('pays',{...base,id:uid(),amt:d,method:'desc',kind:'descuento',note:o.note||'Préstamo descontado de la comisión'})})},
+   if(dd)put('pays',{...base,id:uid(),amt:dd,method:'desc',kind:'descuento',note:o.note||'Préstamo descontado de la comisión'})});
+  const k=d.querySelector('[name=kind]'),tr=d.querySelector('[name=tr]'),de=d.querySelector('[name=desc]');
+  k.onchange=()=>{if(k.value==='pago'){tr.value=pend-dsc||'';de.value=dsc||''}else{tr.value='';de.value=''}}},
  delPay:id=>del('pays',id),
  note:id=>modal('Nota para '+uname(id),[{k:'n',label:'Ej: quedó pendiente, etc.',type:'textarea',value:noteOf(curDate,id)}],o=>{put('notes',{id:curDate+'|'+id,date:curDate,emp:id,empName:uname(id),note:o.n.trim()})}),
  wsEmp:id=>{const r=calc(curDate).rows.find(x=>x.u.id===id);wa(empMsg(r,curDate),r.u.phone)},
