@@ -9,18 +9,19 @@ const SS = SpreadsheetApp.getActiveSpreadsheet();
 const SCHEMA = {
   users:    {sheet:'Usuarios',  cols:[['id','ID','t'],['name','Nombre','t'],['role','Rol','t'],['pct','% comisión','n'],['phone','Celular','t'],['active','Activo','b'],['must','Debe cambiar clave','b'],['hash','Clave cifrada','t'],['salt','Sal','t']]},
   services: {sheet:'Precios',   cols:[['id','ID','t'],['cat','Categoría','t'],['name','Servicio','t'],['price','Precio','n'],['uses','Consume inventario (id:cantidad)','t']]},
-  sales:    {sheet:'Ventas',    cols:[['id','ID','t'],['date','Fecha','t'],['emp','ID empleada','t'],['empName','Empleada','t'],['svc','ID servicio','t'],['name','Servicio','t'],['price','Valor','n'],['pct','% empleada','n'],['method','Medio (cash/tr)','t'],['client','Cliente','t'],['by','Registró (ID)','t'],['at','Marca de tiempo','n']]},
+  sales:    {sheet:'Ventas',    cols:[['id','ID','t'],['date','Fecha','t'],['emp','ID empleada','t'],['empName','Empleada','t'],['svc','ID servicio','t'],['name','Servicio','t'],['price','Valor','n'],['pct','% empleada','n'],['method','Medio (cash/tr/mix)','t'],['client','Cliente','t'],['by','Registró (ID)','t'],['at','Marca de tiempo','n'],['cashAmt','Efectivo (si es dividido)','n']]},
   pays:     {sheet:'Pagos',     cols:[['id','ID','t'],['date','Fecha','t'],['emp','ID empleada','t'],['empName','Empleada','t'],['amt','Valor','n'],['method','Medio (cash/tr)','t'],['kind','Tipo','t'],['note','Nota','t']]},
   notes:    {sheet:'Notas',     cols:[['id','ID','t'],['date','Fecha','t'],['emp','ID empleada','t'],['empName','Empleada','t'],['note','Nota','t']]},
   cash:     {sheet:'Caja',      cols:[['id','ID','t'],['date','Fecha','t'],['open','Efectivo inicial','n']]},
   clients:  {sheet:'Clientes',  cols:[['id','ID','t'],['name','Nombre','t'],['phone','Celular','t'],['bday','Nacimiento','t'],['note','Notas','t']]},
-  inventory:{sheet:'Inventario',cols:[['id','ID','t'],['name','Producto','t'],['qty','Cantidad','n'],['min','Mínimo','n'],['cost','Costo','n']]},
+  inventory:{sheet:'Inventario',cols:[['id','ID','t'],['name','Producto','t'],['qty','Cantidad','n'],['min','Mínimo','n'],['cost','Costo','n'],['code','Código','t'],['store','Tienda','t'],['addr','Dirección tienda','t'],['sphone','Teléfono tienda','t']]},
+  usage:    {sheet:'Uso',       cols:[['id','ID','t'],['item','ID producto','t'],['name','Producto','t'],['code','Código','t'],['qty','Cantidad','n'],['emp','ID empleada','t'],['empName','Empleada','t'],['date','Fecha entrega','t'],['note','Nota','t']]},
   expenses: {sheet:'Gastos',    cols:[['id','ID','t'],['date','Fecha','t'],['concept','Concepto','t'],['amt','Valor','n'],['cat','Categoría','t'],['method','Medio (cash/tr)','t']]},
   appts:    {sheet:'Citas',     cols:[['id','ID','t'],['date','Fecha','t'],['time','Hora','t'],['emp','ID empleada','t'],['empName','Empleada','t'],['client','Cliente','t'],['svc','Servicio','t'],['status','Estado','t'],['note','Nota','t']]},
   goals:    {sheet:'Metas',     cols:[['id','Mes','t'],['meta','Meta','n']]},
   config:   {sheet:'Config',    cols:[['id','Clave','t'],['value','Valor','t']]}
 };
-const WITH_EMP = ['sales','pays','notes','appts'];
+const WITH_EMP = ['sales','pays','notes','appts','usage'];
 
 /* ---------- hoja ---------- */
 function sh(col){
@@ -58,7 +59,7 @@ function upsert(col, rec){
 function removeRow(col, id){ const w = sh(col), r = findRow(w,id); if (r) w.deleteRow(r); }
 
 /** Si el esquema cambia (columnas nuevas), actualiza los encabezados SIN tocar los datos. */
-const SCHEMA_V = '2';
+const SCHEMA_V = '3';
 function ensureHeaders(){
   const P = PropertiesService.getScriptProperties();
   if (P.getProperty('schemaV') === SCHEMA_V) return;
