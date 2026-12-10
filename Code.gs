@@ -9,7 +9,7 @@ const SS = SpreadsheetApp.getActiveSpreadsheet();
 const SCHEMA = {
   users:    {sheet:'Usuarios',  cols:[['id','ID','t'],['name','Nombre','t'],['role','Rol','t'],['pct','% comisión','n'],['phone','Celular','t'],['active','Activo','b'],['must','Debe cambiar clave','b'],['hash','Clave cifrada','t'],['salt','Sal','t']]},
   services: {sheet:'Precios',   cols:[['id','ID','t'],['cat','Categoría','t'],['name','Servicio','t'],['price','Precio','n'],['uses','Consume inventario (id:cantidad)','t']]},
-  sales:    {sheet:'Ventas',    cols:[['id','ID','t'],['date','Fecha','t'],['emp','ID empleada','t'],['empName','Empleada','t'],['svc','ID servicio','t'],['name','Servicio','t'],['price','Valor','n'],['pct','% empleada','n'],['method','Medio (cash/tr/mix)','t'],['client','Cliente','t'],['by','Registró (ID)','t'],['at','Marca de tiempo','n'],['cashAmt','Efectivo (si es dividido)','n']]},
+  sales:    {sheet:'Ventas',    cols:[['id','ID','t'],['date','Fecha','t'],['emp','ID empleada','t'],['empName','Empleada','t'],['svc','ID servicio','t'],['name','Servicio','t'],['price','Valor','n'],['pct','% empleada','n'],['method','Medio (cash/tr/mix)','t'],['client','Cliente','t'],['by','Registró (ID)','t'],['at','Marca de tiempo','n'],['cashAmt','Efectivo (si es dividido)','n'],['tip','Propina','n']]},
   pays:     {sheet:'Pagos',     cols:[['id','ID','t'],['date','Fecha','t'],['emp','ID empleada','t'],['empName','Empleada','t'],['amt','Valor','n'],['method','Medio (cash/tr)','t'],['kind','Tipo','t'],['note','Nota','t']]},
   notes:    {sheet:'Notas',     cols:[['id','ID','t'],['date','Fecha','t'],['emp','ID empleada','t'],['empName','Empleada','t'],['note','Nota','t']]},
   cash:     {sheet:'Caja',      cols:[['id','ID','t'],['date','Fecha','t'],['open','Efectivo inicial','n']]},
@@ -59,7 +59,7 @@ function upsert(col, rec){
 function removeRow(col, id){ const w = sh(col), r = findRow(w,id); if (r) w.deleteRow(r); }
 
 /** Si el esquema cambia (columnas nuevas), actualiza los encabezados SIN tocar los datos. */
-const SCHEMA_V = '3';
+const SCHEMA_V = '4';
 function ensureHeaders(){
   const P = PropertiesService.getScriptProperties();
   if (P.getProperty('schemaV') === SCHEMA_V) return;

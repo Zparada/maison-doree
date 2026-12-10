@@ -65,8 +65,10 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const money=n=>{n=Math.round(n||0);return (n<0?'-':'')+'$'+String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g,'.')};
 const sum=(a,k)=>a.reduce((t,x)=>t+(+x[k]||0),0);
 /* una venta puede ser efectivo, transferencia o dividida (mix) */
-const cashOf=s=>s.method==='cash'?+s.price:s.method==='mix'?Math.min(+s.price,+s.cashAmt||0):0;
-const trOf=s=>(+s.price)-cashOf(s);
+/* propina: va 100% a la empleada; el cliente la paga junto con el servicio (mismo medio de pago) */
+const totOf=s=>(+s.price)+(+s.tip||0);
+const cashOf=s=>s.method==='cash'?totOf(s):s.method==='mix'?Math.min(totOf(s),+s.cashAmt||0):0;
+const trOf=s=>totOf(s)-cashOf(s);
 const uid=()=>Math.random().toString(36).slice(2,9)+Date.now().toString(36).slice(-3);
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const fdate=d=>String(d).split('-').reverse().join('/');
@@ -149,16 +151,16 @@ function calc(d){
   const cash=sales.reduce((t,s)=>t+cashOf(s),0),tr=sales.reduce((t,s)=>t+trOf(s),0);
   const rows=db.users.filter(u=>u.role==='emp').map(u=>{
     const my=sales.filter(s=>s.emp===u.id),pp=pays.filter(p=>p.emp===u.id);
-    const sv=sum(my,'price'),due=Math.round(my.reduce((t,s)=>t+s.price*s.pct/100,0));
+    const sv=sum(my,'price'),tip=sum(my,'tip'),due=Math.round(my.reduce((t,s)=>t+s.price*s.pct/100,0))+tip;
     const pc=sum(pp.filter(p=>p.method==='cash'),'amt'),pt=sum(pp.filter(p=>p.method==='tr'),'amt'),pd=sum(pp.filter(p=>p.method==='desc'),'amt');
-    return{u,n:my.length,sv,due,pc,pt,pd,paid:pc+pt+pd,pend:due-pc-pt-pd,pays:pp,note:noteOf(d,u.id),pct:my[0]?my[0].pct:u.pct};
+    return{u,n:my.length,sv,tip,due,pc,pt,pd,paid:pc+pt+pd,pend:due-pc-pt-pd,pays:pp,note:noteOf(d,u.id),pct:my[0]?my[0].pct:u.pct};
   }).filter(r=>r.u.active||r.n||r.paid);
   const cashPaid=sum(rows,'pc'),trPaid=sum(rows,'pt'),descAll=sum(rows,'pd');
   const expC=sum(exps.filter(e=>e.method!=='tr'),'amt'),expT=sum(exps.filter(e=>e.method==='tr'),'amt');
-  return{sales,exps,cash,tr,rows,descAll,open:st.startC,openAuto:st.auto,trPrev:st.prevT,cashPaid,trPaid,expC,expT,
+  return{sales,exps,cash,tr,svc:sum(sales,'price'),tips:sum(sales,'tip'),rows,descAll,open:st.startC,openAuto:st.auto,trPrev:st.prevT,cashPaid,trPaid,expC,expT,
     cashBox:st.endC,trLeft:st.endT,due:sum(rows,'due'),paid:sum(rows,'paid'),pend:sum(rows,'pend')};
 }
-const balance=id=>Math.round(db.sales.filter(s=>s.emp===id).reduce((t,s)=>t+s.price*s.pct/100,0)-sum(db.pays.filter(p=>p.emp===id&&p.method!=='desc'),'amt'));
+const balance=id=>Math.round(db.sales.filter(s=>s.emp===id).reduce((t,s)=>t+s.price*s.pct/100+(+s.tip||0),0)-sum(db.pays.filter(p=>p.emp===id&&p.method!=='desc'),'amt'));
 /* préstamos/adelantos de días anteriores que aún no se han descontado de una comisión */
 const debt=(id,d)=>Math.max(0,sum(db.pays.filter(p=>p.emp===id&&p.date<d&&(p.kind==='prestamo'||p.kind==='adelanto')),'amt')-sum(db.pays.filter(p=>p.emp===id&&p.date<=d&&p.method==='desc'),'amt'));
 function month(m){return range(m+'-01',m+'-31')}
@@ -171,9 +173,10 @@ function report(d){
   const c=calc(d),L=[];
   L.push(`🧾 CIERRE DEL DÍA — ${db.salon} (${fdate(d)})`,'💰 INGRESOS DEL DÍA',
    `💵 Efectivo recibido por servicios: ${money(c.cash)}`,`💳 Transferencias recibidas: ${money(c.tr)}`,
-   `🧾 TOTAL SERVICIOS DEL DÍA: ${money(c.cash+c.tr)}`,`💰 Efectivo inicial de caja: ${money(c.open)}`,'','───','','👥 PAGO A EMPLEADOS');
+   `🧾 TOTAL SERVICIOS DEL DÍA: ${money(c.svc)}`,...(c.tips?[`🎁 Propinas (100% de las empleadas, incluidas arriba en efectivo/transferencias): ${money(c.tips)}`]:[]),`💰 Efectivo inicial de caja: ${money(c.open)}`,'','───','','👥 PAGO A EMPLEADOS');
   c.rows.filter(r=>r.n||r.paid).forEach(r=>{
-    L.push(`👩🏻 ${r.u.name}`,` Servicios: ${money(r.sv)}`,` ${r.pct}% correspondiente: ${money(r.due)}`);
+    L.push(`👩🏻 ${r.u.name}`,` Servicios: ${money(r.sv)}`);
+    if(r.tip)L.push(` ${r.pct}% de servicios: ${money(r.due-r.tip)}`,` 🎁 Propinas: ${money(r.tip)}`,` Total correspondiente: ${money(r.due)}`);else L.push(` ${r.pct}% correspondiente: ${money(r.due)}`);
     if(r.pd)L.push(` 🔻 Préstamo descontado: ${money(r.pd)} (ya salió de caja antes)`);
     if(r.pt)L.push(` 💳 Pago: Transferencia ${money(r.pt)}`);
     if(r.pc)L.push(` 💵 Pago realizado hoy: ${money(r.pc)} efectivo`);
@@ -196,7 +199,7 @@ function report(d){
   return L.join('\n');
 }
 function empMsg(r,d){
-  let t=`Hola ${r.u.name} 💖 resumen del ${fdate(d)} en ${db.salon}:\nServicios: ${money(r.sv)} (${r.n})\n${r.pct}% tuyo: ${money(r.due)}\nPagado: ${money(r.paid)}`;
+  let t=`Hola ${r.u.name} 💖 resumen del ${fdate(d)} en ${db.salon}:\nServicios: ${money(r.sv)} (${r.n})\n${r.pct}% tuyo: ${money(r.due-(r.tip||0))}${r.tip?'\nPropinas: '+money(r.tip)+'\nTotal: '+money(r.due):''}\nPagado: ${money(r.paid)}`;
   if(r.pend)t+=`\nPendiente: ${money(r.pend)}`;if(r.note)t+=`\nNota: ${r.note}`;return t;
 }
 
@@ -263,7 +266,7 @@ function render(){
 const dateBar=()=>`<div class="card row"><div><label>Fecha</label><input type="date" id="dt" value="${curDate}"></div><button data-a="hoyBtn" style="align-self:flex-end">Hoy</button></div>`;
 
 /* ============ vistas ============ */
-function kpis(c){return`<div class="kpis"><div class="kpi"><span>Servicios del día</span><b>${money(c.cash+c.tr)}</b></div><div class="kpi"><span>💵 Efectivo</span><b>${money(c.cash)}</b></div><div class="kpi"><span>💳 Transferencias</span><b>${money(c.tr)}</b></div></div>`}
+function kpis(c){return`<div class="kpis"><div class="kpi"><span>Servicios del día</span><b>${money(c.svc)}</b></div>${c.tips?`<div class="kpi"><span>🎁 Propinas (de ellas)</span><b>${money(c.tips)}</b></div>`:''}<div class="kpi"><span>💵 Efectivo recibido</span><b>${money(c.cash)}</b></div><div class="kpi"><span>💳 Transferencias recibidas</span><b>${money(c.tr)}</b></div></div>`}
 function periodInfo(){
   const y=+curDate.slice(0,4),mo=+curDate.slice(5,7),pad=n=>String(n).padStart(2,'0'),ms=[];
   if(per==='anio'){for(let i=1;i<=12;i++)ms.push(y+'-'+pad(i));return{ms,label:'Año '+y}}
@@ -295,21 +298,22 @@ function vHoy(){
    ${isEmp()?'':`<label>Empleada</label><select id="fe">${emps().map(u=>`<option value="${u.id}" ${u.id===selEmp?'selected':''}>${esc(u.name)}</option>`).join('')}</select>`}
    <label>Servicio</label><select id="fs">${cats.map(ct=>`<optgroup label="${esc(ct)}">${db.services.filter(s=>s.cat===ct).map(s=>`<option value="${s.id}">${esc(s.name)} — ${money(s.price)}</option>`).join('')}</optgroup>`).join('')}</select>
    <div class="row"><div><label>Precio cobrado</label><input id="fp" inputmode="numeric"></div><div><label>Pago</label><select id="fm"><option value="cash">💵 Efectivo</option><option value="tr">💳 Transferencia</option><option value="mix">💵+💳 Dividido</option></select></div></div>
+   <label>🎁 Propina (opcional · va 100% para la empleada)</label><input id="fpr" inputmode="numeric" placeholder="Ej: 5000">
    <div id="fx" style="display:none"><label>¿Cuánto fue en efectivo? (el resto es transferencia)</label><input id="fcA" inputmode="numeric" placeholder="Ej: 20000"><div class="mut" id="fxr"></div></div>
    <label>Cliente (opcional)</label><input id="fc" list="cl" placeholder="Nombre">
    <button class="pri" style="width:100%;margin-top:12px" data-a="addSale">Agregar</button></div>`:'';
   let top='';
   if(isEmp()){const r=c.rows.find(x=>x.u.id===me.id)||{sv:0,due:0,paid:0,note:''};
-    top=`<div class="kpis"><div class="kpi"><span>Mis servicios hoy</span><b>${money(r.sv)}</b></div><div class="kpi"><span>Mi ${me.pct}%</span><b>${money(r.due)}</b></div><div class="kpi"><span>Ya me pagaron</span><b>${money(r.paid)}</b></div></div>${r.note?`<div class="card">📝 ${esc(r.note)}</div>`:''}`}
+    top=`<div class="kpis"><div class="kpi"><span>Mis servicios hoy</span><b>${money(r.sv)}</b></div><div class="kpi"><span>Mi ${me.pct}%${r.tip?' + propinas':''}</span><b>${money(r.due)}</b></div><div class="kpi"><span>Ya me pagaron</span><b>${money(r.paid)}</b></div></div>${r.note?`<div class="card">📝 ${esc(r.note)}</div>`:''}`}
   else top=kpis(c);
-  return dateBar()+top+form+`<div class="card"><h3>Servicios del día (${mine.length})</h3>${mine.map(s=>`<div class="li"><div>${esc(s.name)}<div class="mut">${esc(uname(s.emp))} · ${smark(s)}${s.client?' · '+esc(s.client):''}</div></div><div class="row" style="flex:0;flex-wrap:nowrap"><b>${money(s.price)}</b>${isOwner()?`<button class="sm" data-a="editSale" data-id="${s.id}">✎</button>`:''}${canAdd&&(isOwner()||s.by===me.id)?`<button class="sm del" data-a="delSale" data-id="${s.id}">✕</button>`:''}</div></div>`).join('')||'<p class="mut">Aún no hay servicios.</p>'}</div>`;
+  return dateBar()+top+form+`<div class="card"><h3>Servicios del día (${mine.length})</h3>${mine.map(s=>`<div class="li"><div>${esc(s.name)}<div class="mut">${esc(uname(s.emp))} · ${smark(s)}${s.tip?' · 🎁 propina '+money(s.tip):''}${s.client?' · '+esc(s.client):''}</div></div><div class="row" style="flex:0;flex-wrap:nowrap"><b>${money(s.price)}</b>${isOwner()?`<button class="sm" data-a="editSale" data-id="${s.id}">✎</button>`:''}${canAdd&&(isOwner()||s.by===me.id)?`<button class="sm del" data-a="delSale" data-id="${s.id}">✕</button>`:''}</div></div>`).join('')||'<p class="mut">Aún no hay servicios.</p>'}</div>`;
 }
 function bindHoy(){
   const fs=$('#fs');if(!fs)return;
   const sync=()=>{const s=db.services.find(x=>x.id===fs.value);$('#fp').value=s?s.price:''};sync();fs.onchange=sync;
   const fe=$('#fe');if(fe)fe.onchange=()=>selEmp=fe.value;
-  const fm=$('#fm'),fp=$('#fp'),fa=$('#fcA'),fr=()=>{const p=num(fp.value),c=num(fa.value);$('#fxr').textContent=p&&c?'💵 '+money(c)+' + 💳 '+money(Math.max(0,p-c)):''};
-  fm.onchange=()=>{$('#fx').style.display=fm.value==='mix'?'block':'none';fr()};fa.oninput=fr;fp.oninput=fr;
+  const fm=$('#fm'),fp=$('#fp'),fa=$('#fcA'),fpr=$('#fpr'),fr=()=>{const p=num(fp.value)+num(fpr.value),c=num(fa.value);$('#fxr').textContent=p&&c?'💵 '+money(c)+' + 💳 '+money(Math.max(0,p-c)):''};
+  fm.onchange=()=>{$('#fx').style.display=fm.value==='mix'?'block':'none';fr()};fa.oninput=fr;fp.oninput=fr;fpr.oninput=fr;
 }
 function vMis(){
   const days=new Set();db.sales.filter(s=>s.emp===me.id).forEach(s=>days.add(s.date));db.pays.filter(p=>p.emp===me.id).forEach(p=>days.add(p.date));
@@ -326,7 +330,7 @@ function vCierre(){
   <div class="card"><div class="between"><h3 style="margin:0">💸 Gastos del día</h3>${ro?'':'<button class="sm pri" data-a="newExp">+ Gasto</button>'}</div>
    ${c.exps.map(e=>`<div class="li"><div>${esc(e.concept)}<div class="mut">${e.method==='tr'?'💳 Transferencia':'💵 Efectivo'} · ${esc(e.cat||'Otros')}</div></div><div class="row" style="flex:0;flex-wrap:nowrap"><b>${money(e.amt)}</b>${ro?'':`<button class="sm" data-a="editExp" data-id="${e.id}">✎</button><button class="sm del" data-a="delExp" data-id="${e.id}">✕</button>`}</div></div>`).join('')||'<p class="mut" style="margin:6px 0 0">Sin gastos este día.</p>'}</div>
   ${c.rows.map(r=>`<div class="card"><div class="between"><h3 style="margin:0">${esc(r.u.name)} <span class="tag">${r.pct}%</span></h3><b>${money(r.due)}</b></div>
-   <div class="mut">Servicios: ${r.n} · ${money(r.sv)}</div>
+   <div class="mut">Servicios: ${r.n} · ${money(r.sv)}${r.tip?' · 🎁 propinas '+money(r.tip):''}</div>
    ${r.pays.map(p=>`<div class="li"><span>${pmark(p.method)} ${kind[p.kind]||'Pago'}${p.note?' · '+esc(p.note):''}</span><span><b>${money(p.amt)}</b> ${ro?'':`<button class="sm" data-a="editPay" data-id="${p.id}">✎</button><button class="sm del" data-a="delPay" data-id="${p.id}">✕</button>`}</span></div>`).join('')}
    <div class="between" style="margin-top:6px"><b class="${r.pend>0?'bad':'ok'}">${r.pend>0?'Pendiente: '+money(r.pend):r.pend<0?'Pagado de más: '+money(-r.pend):'Pagado ✓'}</b><span class="mut">Saldo acumulado: ${money(balance(r.u.id))}</span></div>
    ${r.note?`<div class="mut">📝 ${esc(r.note)}</div>`:''}
@@ -389,9 +393,9 @@ const A={
  addSale:()=>{
   const s=db.services.find(x=>x.id===$('#fs').value),empId=isEmp()?me.id:$('#fe').value,u=db.users.find(x=>x.id===empId),price=num($('#fp').value);
   if(!s||!u||!price)return toast('Falta servicio o precio');
-  const method=$('#fm').value,cashAmt=method==='mix'?num($('#fcA').value):0;
-  if(method==='mix'&&(cashAmt<=0||cashAmt>=price))return toast('Escribe cuánto fue en efectivo (menos que el total)');
-  put('sales',{id:uid(),date:curDate,emp:empId,empName:u.name,svc:s.id,name:s.name,price,pct:u.pct,method,cashAmt,client:$('#fc').value.trim(),by:me.id,at:Date.now()});
+  const method=$('#fm').value,tip=num($('#fpr').value),cashAmt=method==='mix'?num($('#fcA').value):0;
+  if(method==='mix'&&(cashAmt<=0||cashAmt>=price+tip))return toast('Escribe cuánto fue en efectivo (menos que el total con propina)');
+  put('sales',{id:uid(),date:curDate,emp:empId,empName:u.name,svc:s.id,name:s.name,price,tip,pct:u.pct,method,cashAmt,client:$('#fc').value.trim(),by:me.id,at:Date.now()});
   if(isOwner()&&s.uses)String(s.uses).split(';').forEach(p=>{const[i,q]=p.split(':'),it=db.inventory.find(x=>x.id===i);if(it)it.qty=Math.max(0,it.qty-(+q||1))});
   toast('Servicio agregado ✓');
  },
@@ -430,9 +434,9 @@ const A={
  editSale:id=>{const s=db.sales.find(x=>x.id===id);
   modal('Editar servicio',[{k:'emp',label:'Empleada',type:'select',value:s.emp,options:emps(true).map(u=>[u.id,u.name])},
    {k:'svc',label:'Servicio',type:'select',value:s.svc,options:[...(db.services.some(x=>x.id===s.svc)?[]:[[s.svc,s.name+' (eliminado)']]),...db.services.map(x=>[x.id,x.name+' — '+money(x.price)])]},
-   {k:'price',label:'Valor cobrado',m:'numeric',value:s.price},{k:'method',label:'Pago',type:'select',value:s.method,options:[['cash','💵 Efectivo'],['tr','💳 Transferencia'],['mix','💵+💳 Dividido']]},{k:'cashAmt',label:'Si es dividido: cuánto en efectivo',m:'numeric',value:s.cashAmt||''},{k:'client',label:'Cliente',value:s.client,list:'cl'},{k:'date',label:'Fecha',type:'date',value:s.date}],o=>{
-   if(!num(o.price))return false;const ca=o.method==='mix'?num(o.cashAmt):0;if(o.method==='mix'&&(ca<=0||ca>=num(o.price))){toast('Dividido: escribe cuánto fue en efectivo');return false}const sv=db.services.find(x=>x.id===o.svc),u=db.users.find(x=>x.id===o.emp);
-   put('sales',{...s,emp:o.emp,empName:u.name,pct:o.emp===s.emp?s.pct:u.pct,svc:o.svc,name:sv?sv.name:s.name,price:num(o.price),method:o.method,cashAmt:ca,client:o.client.trim(),date:o.date||s.date})})},
+   {k:'price',label:'Valor cobrado',m:'numeric',value:s.price},{k:'method',label:'Pago',type:'select',value:s.method,options:[['cash','💵 Efectivo'],['tr','💳 Transferencia'],['mix','💵+💳 Dividido']]},{k:'tip',label:'Propina (100% empleada)',m:'numeric',value:s.tip||''},{k:'cashAmt',label:'Si es dividido: cuánto en efectivo (del total con propina)',m:'numeric',value:s.cashAmt||''},{k:'client',label:'Cliente',value:s.client,list:'cl'},{k:'date',label:'Fecha',type:'date',value:s.date}],o=>{
+   if(!num(o.price))return false;const ca=o.method==='mix'?num(o.cashAmt):0;const tp=num(o.tip);if(o.method==='mix'&&(ca<=0||ca>=num(o.price)+tp)){toast('Dividido: escribe cuánto fue en efectivo');return false}const sv=db.services.find(x=>x.id===o.svc),u=db.users.find(x=>x.id===o.emp);
+   put('sales',{...s,emp:o.emp,empName:u.name,pct:o.emp===s.emp?s.pct:u.pct,svc:o.svc,name:sv?sv.name:s.name,price:num(o.price),tip:tp,method:o.method,cashAmt:ca,client:o.client.trim(),date:o.date||s.date})})},
  editPay:id=>{const p=db.pays.find(x=>x.id===id);
   modal('Editar pago a '+uname(p.emp),[{k:'amt',label:'Valor',m:'numeric',value:p.amt},{k:'kind',label:'Tipo',type:'select',value:p.kind||'pago',options:[['pago','Pago de comisión'],['adelanto','Adelanto'],['prestamo','Préstamo'],['descuento','Préstamo descontado']]},{k:'method',label:'Medio',type:'select',value:p.method,options:[['cash','💵 Efectivo'],['tr','💳 Transferencia'],['desc','🔻 Descuento (no mueve caja ni banco)']]},{k:'note',label:'Nota',value:p.note}],o=>{
    if(!num(o.amt))return false;put('pays',{...p,amt:num(o.amt),kind:o.kind,method:o.method,note:o.note})})},
@@ -449,7 +453,7 @@ const A={
  saveName:()=>put('config',{id:'salon',value:$('#sn').value.trim()||db.salon}).then(()=>{db.salon=$('#sn').value.trim();render()}),
  xlsx:()=>{
   if(!window.XLSX)return toast('Sin internet: no cargó el módulo de Excel');
-  const S={Ventas:db.sales.map(s=>({Fecha:s.date,Empleada:uname(s.emp),Servicio:s.name,Cliente:s.client,Valor:s.price,Efectivo:cashOf(s),Transferencia:trOf(s),'% empleada':s.pct,Comisión:Math.round(s.price*s.pct/100)})),
+  const S={Ventas:db.sales.map(s=>({Fecha:s.date,Empleada:uname(s.emp),Servicio:s.name,Cliente:s.client,Valor:s.price,Propina:+s.tip||0,Efectivo:cashOf(s),Transferencia:trOf(s),'% empleada':s.pct,Comisión:Math.round(s.price*s.pct/100)})),
    Pagos:db.pays.map(p=>({Fecha:p.date,Empleada:uname(p.emp),Tipo:p.kind,Valor:p.amt,Medio:p.method==='cash'?'Efectivo':p.method==='tr'?'Transferencia':'Descuento de préstamo',Nota:p.note})),
    Gastos:db.expenses.map(e=>({Fecha:e.date,Concepto:e.concept,Categoría:e.cat,Valor:e.amt,Medio:e.method==='tr'?'Transferencia':'Efectivo'})),
    Saldos:emps(true).map(u=>({Empleada:u.name,'Se le debe':balance(u.id)})),
