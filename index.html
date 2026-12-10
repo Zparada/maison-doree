@@ -337,8 +337,8 @@ function vReportes(){
   const q=(n,t)=>`<button class="sm${rf===repMonths(n)&&rt===today()?' pri':''}" data-a="repN" data-id="${n}">${t}</button>`;
   return`<div class="viz"><h2>Reportes</h2>
   <div class="card"><div class="row"><div><label>Desde</label><input type="date" id="rf" value="${rf}"></div><div><label>Hasta</label><input type="date" id="rt" value="${rt}"></div></div>
-  <div class="row" style="margin-top:10px;flex-wrap:wrap">${q(1,'1 mes')}${q(2,'2 meses')}${q(3,'3 meses')}${q(4,'4 meses')}${q(12,'12 meses')}</div>
-  <p class="mut" style="margin:8px 0 0">${fdate(rf)} al ${fdate(rt)} · ${ms.length} ${ms.length===1?'mes':'meses'}</p></div>
+  <div class="row" style="margin-top:10px;flex-wrap:wrap">${[1,2,3,4,5,6,7,8,9,10,11,12].map(n=>q(n,n)).join('')}</div>
+  <p class="mut" style="margin:8px 0 0">Elige cuántos <b>meses</b> quieres ver (1 al 12), o escribe las fechas.<br>${fdate(rf)} al ${fdate(rt)} · ${ms.length} ${ms.length===1?'mes':'meses'}</p></div>
   <div class="kpis"><div class="kpi"><span>Servicios hechos</span><b>${T.n}</b></div><div class="kpi"><span>Ingresos</span><b>${money(T.inc)}</b></div><div class="kpi"><span>Comisiones empleadas</span><b>${money(T.com)}</b></div><div class="kpi"><span>🎁 Propinas (de ellas)</span><b>${money(T.tip)}</b></div><div class="kpi"><span>Gastos del salón</span><b>${money(T.gas)}</b></div><div class="kpi"><span>✨ Ganancia del salón</span><b class="${T.net<0?'bad':'ok'}">${money(T.net)}</b></div></div>
   <div class="card"><h3>Por mes: ingresos, comisiones, gastos y ganancia</h3>
    <div class="leg"><span><i style="background:var(--sv1)"></i>Ingresos</span><span><i style="background:var(--sv2)"></i>Comisiones</span><span><i style="background:var(--sv3)"></i>Gastos</span><span><i style="background:var(--sv4)"></i>Ganancia</span></div>
